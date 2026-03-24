@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Nitro Mango Pro - Soundwave</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <style>
+        body { margin: 0; overflow: hidden; background: #050510; font-family: sans-serif; touch-action: none; }
+        #ui { position: absolute; top: 15px; width: 100%; text-align: center; color: #ffcc00; font-size: 24px; font-weight: bold; pointer-events: none; z-index: 5; text-shadow: 0 0 10px #ffcc00; }
+        
+        /* Start Screen */
+        #menu { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.9); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 100; }
+        .btn-main { padding: 20px 50px; font-size: 22px; background: #ff0055; color: white; border: none; border-radius: 15px; font-weight: bold; cursor: pointer; box-shadow: 0 0 20px #ff0055; margin: 10px; transition: 0.2s; }
+        .btn-main:active { transform: scale(0.95); }
+        
+        /* Boost Bar */
+        #boostWrapper { position: absolute; top: 50px; left: 50%; transform: translateX(-50%); width: 200px; height: 10px; background: #222; border: 2px solid #ffcc00; border-radius: 5px; z-index: 5; }
+        #boostFill { width: 100%; height: 100%; background: #ffcc00; box-shadow: 0 0 10px #ffcc00; transition: width 0.1s linear; }
+        
+        /* Controls */
+        .controls { position: absolute; bottom: 30px; width: 100%; display: flex; justify-content: center; align-items: flex-end; gap: 20px; z-index: 5; }
+        .side-cluster { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .btn { width: 75px; height: 75px; background: rgba(255,204,0,0.1); border: 3px solid #ffcc00; color: #ffcc00; border-radius: 50%; font-size: 14px; display: flex; justify-content: center; align-items: center; cursor: pointer; user-select: none; font-weight: bold; -webkit-tap-highlight-color: transparent; }
+        #boostBtn { width: 65px; height: 65px; background: rgba(255, 68, 0, 0.2); border-color: #ff4400; color: #ff4400; box-shadow: 0 0 10px #ff4400; }
+        #jumpBtn { width: 95px; height: 95px; border-color: #ff00ff; color: #ff00ff; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">SCORE: 0</div>
+    <div id="boostWrapper"><div id="boostFill"></div></div>
+
+    <div id="menu">
+        <h1 style="color: #ffcc00; text-shadow: 0 0 15px #ffcc00; font-size: 40px; margin: 0;">NITRO MANGO</h1>
+        <p style="color: #888; margin-bottom: 30px;">Pro Racer Edition</p>
+        <button id="startBtn" class="btn-main">PLAY & DRIFT 🏎️💨</button>
+        <p style="color: #555; font-size: 12px;">Auto-loading: mango.mp3</p>
+    </div>
+
+    <div class="controls">
+        <div class="side-cluster">
+            <div class="btn" id="boostBtn">BOOST</div>
+            <div class="btn" id="leftBtn">LEFT</div>
+        </div>
+        <div class="btn" id="jumpBtn">JUMP</div>
+        <div class="btn" id="rightBtn">RIGHT</div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+
+    <script>
+        let scene, camera, renderer, player, nitroFlame;
+        let obstacles = [], roadLines = [], score = 0, gameActive = false, currentLane = 1;
+        let baseSpeed = 1.5, currentSpeed = 1.5, targetX = 0;
+        let isJumping = false, jumpVel = 0, gravity = -0.02, isBoosting = false, boostFuel = 100;
+
+        // Music
+        const mangoMusic = new Audio('mango.mp3'); 
+        mangoMusic.loop = true;
+
+        // --- NEW ROAD WITH LINES ---
+        function createRoad() {
+            const roadGroup = new THREE.Group();
+            
+            // Main Road Asphalt
+            const roadGeo = new THREE.PlaneGeometry(25, 3000);
+            const roadMat = new THREE.MeshPhongMaterial({ color: 0x101015 });
+            const road = new THREE.Mesh(roadGeo, roadMat);
+            road.rotation.x = -Math.PI / 2;
+            roadGroup.add(road);
+
+            // White Lane Lines
+            const lineGeo = new THREE.PlaneGeometry(0.5, 10);
+            const lineMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+            for (let i = 0; i < 100; i++) {
+                const lineL = new THREE.Mesh(lineGeo, lineMat);
+                lineL.position.set(-4, 0.01, -i * 30);
+                lineL.rotation.x = -Math.PI / 2;
+                roadGroup.add(lineL);
+                roadLines.push(lineL);
+
+                const lineR = new THREE.Mesh(lineGeo, lineMat);
+                lineR.position.set(4, 0.01, -i * 30);
+                lineR.rotation.x = -Math.PI / 2;
+                roadGroup.add(lineR);
+                roadLines.push(lineR);
+            }
+            
+            // Side Barriers
+            const barGeo = new THREE.BoxGeometry(1, 1.5, 3000);
+            const barMat = new THREE.MeshPhongMaterial({color: 0xffcc00});
+            const barL = new THREE.Mesh(barGeo, barMat);
+            barL.position.set(-13, 0.75, 0);
+            roadGroup.add(barL);
+            const barR = new THREE.Mesh(barGeo, barMat);
+            barR.position.set(13, 0.75, 0);
+            roadGroup.add(barR);
+
+            scene.add(roadGroup);
+        }
+
+        // --- NEW LOOK SPORTY CAR ---
+        function createPlayerCar() {
+            const car = new THREE.Group();
+            
+            const bodyMat = new THREE.MeshPhongMaterial({ color: 0xff8800, specular: 0xffffff, shininess: 80 });
+            const blackMat = new THREE.MeshPhongMaterial({ color: 0x111111 });
+
+            // Main Body
+            const body = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.6, 4.5), bodyMat);
+            body.position.y = 0.4;
+            car.add(body);
+
+            // Cabin (Glass)
+            const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.6, 1.8), new THREE.MeshPhongMaterial({ color: 0x111111, transparent: true, opacity: 0.7 }));
+            cabin.position.set(0, 0.9, 0);
+            car.add(cabin);
+
+            // Spoiler (Piche ka wing)
+            const wingSp = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.1, 0.8), bodyMat);
+            wingSp.position.set(0, 1.1, 2);
+            car.add(wingSp);
+            const wingHold = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.5, 0.2), blackMat);
+            wingHold.position.set(0, 0.85, 2);
+            car.add(wingHold);
+
+            // Wheels
+            const wheelGeo = new THREE.CylinderGeometry(0.4, 0.4, 0.5, 16);
+            const wheelMat = new THREE.MeshPhongMaterial({color: 0x000000});
+            const wheelPositions = [
+                [-1.2, 0.4, -1.5], [1.2, 0.4, -1.5],
+                [-1.2, 0.4, 1.5], [1.2, 0.4, 1.5]
+            ];
+            wheelPositions.forEach(pos => {
+                const wheel = new THREE.Mesh(wheelGeo, wheelMat);
+                wheel.rotation.z = Math.PI/2;
+                wheel.position.set(...pos);
+                car.add(wheel);
+            });
+
+            // Headlights
+            const lightGeo = new THREE.BoxGeometry(0.5, 0.2, 0.1);
+            const lightMat = new THREE.MeshBasicMaterial({color: 0xffffff});
+            const headL = new THREE.Mesh(lightGeo, lightMat);
+            headL.position.set(-0.8, 0.5, -2.26);
+            car.add(headL);
+            const headR = new THREE.Mesh(lightGeo, lightMat);
+            headR.position.set(0.8, 0.5, -2.26);
+            car.add(headR);
+
+            // Nitro Flame (Initially hidden)
+            const flameGeo = new THREE.ConeGeometry(0.3, 1.5, 8);
+            const flameMat = new THREE.MeshBasicMaterial({color: 0xff4400});
+            nitroFlame = new THREE.Mesh(flameGeo, flameMat);
+            nitroFlame.rotation.x = -Math.PI / 2;
+            nitroFlame.position.set(0, 0.4, 2.5);
+            nitroFlame.visible = false;
+            car.add(nitroFlame);
+
+            scene.add(car);
+            return car;
+        }
+
+        function init() {
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x050510);
+            scene.fog = new THREE.Fog(0x050510, 60, 250); 
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            renderer = new THREE.WebGLRenderer({ antialias: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.body.appendChild(renderer.domElement);
+
+            scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+            const sun = new THREE.DirectionalLight(0xffffff, 0.8);
+            sun.position.set(5, 15, 10);
+            scene.add(sun);
+
+            createRoad();
+            player = createPlayerCar();
+            player.position.set(0, 0, -5); 
+
+            camera.position.set(0, 8, 15);
+            camera.lookAt(0, 0, -20);
+        }
+
+        // --- BOOST LOGIC ---
+        function handleBoost(active) {
+            if(active && boostFuel > 10) {
+                isBoosting = true;
+                currentSpeed = baseSpeed * 2.5; // Double speed
+                nitroFlame.visible = true;
+                mangoMusic.playbackRate = 1.15; // Music gets faster
+                camera.position.z = 16; // Slight camera zoom out
+            } else {
+                isBoosting = false;
+                currentSpeed = baseSpeed;
+                nitroFlame.visible = false;
+                mangoMusic.playbackRate = 1.0;
+                camera.position.z = 15;
+            }
+        }
+
+        function spawnObstacle() {
+            if(!gameActive) return;
+            const obsGeo = new THREE.BoxGeometry(3, 2.5, 4.5);
+            const obsMat = new THREE.MeshPhongMaterial({ color: 0xff0044, emissive: 0xaa0000 });
+            const obs = new THREE.Mesh(obsGeo, obsMat);
+            obs.position.set((Math.floor(Math.random() * 3) - 1) * 8, 1.25, -280);
+            scene.add(obs);
+            obstacles.push(obs);
+            setTimeout(spawnObstacle, 850 / (currentSpeed/baseSpeed)); 
+        }
+
+        function update() {
+            if(!gameActive) return;
+
+            // Player Movement
+            player.position.x += (targetX - player.position.x) * 0.15;
+            if(isJumping) {
+                player.position.y += jumpVel;
+                jumpVel += gravity;
+                if(player.position.y <= 0) { player.position.y = 0; isJumping = false; }
+            }
+
+            // Boost Fuel Logic
+            if(isBoosting) {
+                boostFuel -= 0.5; // Burn fuel
+                if(boostFuel <= 0) handleBoost(false);
+            } else if(boostFuel < 100) {
+                boostFuel += 0.1; // Regenerate fuel
+            }
+            document.getElementById("boostFill").style.width = boostFuel + "%";
+
+            // Move Road Lines (Infinite road effect)
+            roadLines.forEach(line => {
+                line.position.z += currentSpeed;
+                if (line.position.z > 20) line.position.z -= 3000;
+            });
+
+            // Move & Check Obstacles
+            obstacles.forEach((obs, i) => {
+                obs.position.z += currentSpeed;
+                
+                // Collision
+                if (Math.abs(player.position.x - obs.position.x) < 2.3 && Math.abs(player.position.z - obs.position.z) < 4 && player.position.y < 1.6) {
+                    gameActive = false;
+                    mangoMusic.pause();
+                    alert("GAME OVER! SCORE: " + score);
+                    location.reload();
+                }
+
+                // Score & Remove
+                if(obs.position.z > 20) {
+                    scene.remove(obs);
+                    obstacles.splice(i, 1);
+                    score++;
+                    document.getElementById("ui").innerText = "SCORE: " + score;
+                    if(baseSpeed < 4) baseSpeed += 0.01; // Increase base speed slowly
+                }
+            });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            update();
+            renderer.render(scene, camera);
+        }
+
+        document.getElementById("startBtn").onclick = () => {
+            document.getElementById("menu").style.display = "none";
+            gameActive = true;
+            mangoMusic.play();
+            spawnObstacle();
+            animate();
+        };
+
+        // Controls
+        const move = (dir) => { if(dir === 'l' && currentLane > 0) currentLane--; if(dir === 'r' && currentLane < 2) currentLane++; targetX = (currentLane - 1) * 8; };
+        
+        document.getElementById("leftBtn").onpointerdown = () => move('l');
+        document.getElementById("rightBtn").onpointerdown = () => move('r');
+        document.getElementById("jumpBtn").onpointerdown = () => { if(!isJumping) { isJumping = true; jumpVel = 0.45; } };
+        
+        document.getElementById("boostBtn").onpointerdown = () => handleBoost(true);
+        document.getElementById("boostBtn").onpointerup = () => handleBoost(false);
+        document.getElementById("boostBtn").onpointerleave = () => handleBoost(false); // In case finger slides off
+
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+
+        init();
+    </script>
+</body>
+</html>
